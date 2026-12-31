@@ -26,6 +26,7 @@ from __future__ import annotations
 import json
 import logging
 from typing import Any
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
@@ -1062,6 +1063,32 @@ def test_rlinf_replay_config():
     assert Pi05Config.from_model_config({"rlinf_eager_replay": True}).rlinf_eager_replay
     with pytest.raises(ValueError, match="rlinf_eager_replay"):
         Pi05Config.from_model_config({"rlinf_eager_replay": "false"})
+
+
+@pytest.mark.parametrize(
+    ("device_type", "expected_format"),
+    [("npu", torch.contiguous_format), ("cuda", torch.channels_last), ("cpu", torch.channels_last)],
+)
+def test_rlinf_bf16_replay_image_layout(monkeypatch, device_type, expected_format):
+    pixels = torch.arange(120, dtype=torch.float32).reshape(2, 3, 4, 5).transpose(-1, -2)
+    image = Mock(wraps=pixels)
+    image.device.type = device_type
+    model = Mock()
+    model.config.rlinf_replay_enabled = True
+    model.config.max_cameras = 1
+    model.paligemma_with_expert.openpi_bf16 = True
+    model.paligemma_with_expert.forward.return_value = (None, [])
+    mask = torch.ones(2, 1, dtype=torch.bool)
+    embed = Mock(return_value=(None, mask, mask))
+    monkeypatch.setattr(backbone, "embed_multimodal_prefix", embed)
+
+    Pi05ForActionPrediction._prepare_prefix_and_noise(
+        model, [image], [mask[:, 0]], torch.zeros(2, 1, dtype=torch.long), mask, noise=torch.zeros(2, 1, 8)
+    )
+
+    prepared = embed.call_args.args[0][0]
+    assert prepared.is_contiguous(memory_format=expected_format)
+    torch.testing.assert_close(prepared, pixels)
 
 
 @pytest.mark.slow

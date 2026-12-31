@@ -482,9 +482,10 @@ class Pi05ForActionPrediction(nn.Module):
             noise = noise.to(device=device, dtype=torch.float32)
 
         if self.paligemma_with_expert.openpi_bf16 and self.config.rlinf_replay_enabled:
-            # RLinf permutes NHWC observations to NCHW just before the SigLIP stem.
-            # Preserve those strides to match its convolution rounding before the BF16 cast.
-            images = [image.contiguous(memory_format=torch.channels_last) for image in images]
+            images = [
+                img.contiguous() if img.device.type == "npu" else img.contiguous(memory_format=torch.channels_last)
+                for img in images
+            ]
 
         prefix_embs, prefix_pad_masks, prefix_att_masks = backbone.embed_multimodal_prefix(
             images,
